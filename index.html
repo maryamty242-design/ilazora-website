@@ -537,7 +537,20 @@ function pick(cb,many){
  i.click()
 }
 function pickVideo(cb){const i=document.createElement("input");i.type="file";i.accept="video/*";i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>20*1048576)return toast("Video is too big. Keep it under 20 MB.");toast("Uploading video…");try{cb(await uploadAsset(f))}catch(e){toast("Upload failed: "+(e.message||"unknown error"),7000)}};i.click()}
-async function uploadAsset(file){if(!user||!user.admin)throw new Error("Admin login required");const ext=(file.name.split(".").pop()||"bin").replace(/[^a-z0-9]/gi,"").toLowerCase();const path=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"."+ext;const {error}=await sb.storage.from("store-assets").upload(path,file,{upsert:false,contentType:file.type||"application/octet-stream"});if(error)throw error;const {data}=sb.storage.from("store-assets").getPublicUrl(path);return data.publicUrl}
+async function uploadAsset(file){
+ if(!user||!user.admin)throw new Error("Admin login required");
+ if(!file)throw new Error("No file was selected.");
+ const mime=String(file.type||"").toLowerCase();
+ const fallbackExt=mime==="image/png"?"png":mime==="image/webp"?"webp":mime==="image/gif"?"gif":mime==="image/jpeg"?"jpg":mime==="video/mp4"?"mp4":"bin";
+ const originalName=typeof file.name==="string"&&file.name.trim()?file.name:"upload."+fallbackExt;
+ const ext=(originalName.split(".").pop()||fallbackExt).replace(/[^a-z0-9]/gi,"").toLowerCase()||fallbackExt;
+ const path=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"."+ext;
+ const {error}=await sb.storage.from("store-assets").upload(path,file,{upsert:false,contentType:mime||"application/octet-stream"});
+ if(error)throw error;
+ const {data}=sb.storage.from("store-assets").getPublicUrl(path);
+ if(!data||!data.publicUrl)throw new Error("Supabase did not return a public image URL.");
+ return data.publicUrl;
+}
 async function up(b){return await uploadAsset(b)}
 async function publish(){if(persistTimer){clearTimeout(persistTimer);persistTimer=null}toast("Saving to the live database…",5000);const ok=await persistNow();if(!ok)toast("Changes were NOT saved. Read the SAVE FAILED message and send me its exact text.",9000)}
 
