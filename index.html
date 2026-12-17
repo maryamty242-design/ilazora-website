@@ -391,9 +391,24 @@ const show=id=>$(id).classList.add("on"),hideAll=()=>{$$(".ov").forEach(o=>o.cla
 function toast(m,ms){const t=$("#toast");t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove("on"),ms||2400)}
 const get=p=>p.split(".").reduce((o,k)=>o&&o[k],ST);
 const set=(p,v)=>{const a=p.split("."),l=a.pop();a.reduce((o,k)=>o[k],ST)[l]=v};
-let persistTimer=null,persisting=false;
-function stat(){const s=$("#stat");s.textContent=dirty?"Saving changes…":"Saved to live store";s.className=dirty?"dirty":""}
-async function persistNow(){if(!user||user.email.toLowerCase()!==ADMIN_EMAIL||!user.admin||persisting)return false;persisting=true;try{const {error}=await sb.from("store_data").upsert({id:1,payload:ST,updated_at:new Date().toISOString()},{onConflict:"id"});if(error)throw error;BOOT=clone(ST);dirty=false;stat();return true}catch(e){console.error(e);toast("Database save failed: "+(e.message||"Check Supabase setup"),7000);return false}finally{persisting=false}}
+let persistTimer=null,persisting=false,persistPromise=null;
+function stat(){const s=$("#stat");if(!s)return;s.textContent=persisting?"Saving changes…":dirty?"Not saved — press Publish":"Saved to live store";s.className=(dirty||persisting)?"dirty":""}
+async function persistNow(){
+ if(!user||String(user.email||"").toLowerCase()!==ADMIN_EMAIL||!user.admin){toast("Admin login required before saving.",6000);return false}
+ if(persistPromise)return await persistPromise;
+ if(persistTimer){clearTimeout(persistTimer);persistTimer=null}
+ const snapshot=JSON.stringify(ST);persisting=true;stat();
+ persistPromise=(async()=>{try{
+  const {error}=await sb.from("store_data").upsert({id:1,payload:JSON.parse(snapshot),updated_at:new Date().toISOString()},{onConflict:"id"});
+  if(error)throw error;
+  BOOT=JSON.parse(snapshot);
+  if(JSON.stringify(ST)===snapshot){dirty=false;toast("Saved successfully. Visitors can now see the changes.",5000)}
+  else {dirty=true;if(persistTimer)clearTimeout(persistTimer);persistTimer=setTimeout(()=>persistNow(),800)}
+  return true;
+ }catch(e){console.error("ZEVORA database save error:",e);toast("SAVE FAILED: "+(e.message||e.code||"Check Supabase permissions"),9000);return false}
+ })();
+ try{return await persistPromise}finally{persistPromise=null;persisting=false;stat()}
+}
 function save(){dirty=true;stat();if(persistTimer)clearTimeout(persistTimer);persistTimer=setTimeout(()=>persistNow(),800)}
 async function loadStore(){try{const {data,error}=await sb.from("store_data").select("payload").eq("id",1).maybeSingle();if(error)throw error;if(data&&data.payload){ST=mk(data.payload);BOOT=clone(ST);R();grid()}}catch(e){console.error(e);toast("Could not load store database. Run the Supabase SQL setup first.",7000)}}
 
@@ -468,7 +483,7 @@ function pick(cb,many){const i=document.createElement("input");i.type="file";i.a
 function pickVideo(cb){const i=document.createElement("input");i.type="file";i.accept="video/*";i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>20*1048576)return toast("Video is too big. Keep it under 20 MB.");toast("Uploading video…");try{cb(await uploadAsset(f))}catch(e){toast("Upload failed: "+(e.message||"unknown error"),7000)}};i.click()}
 async function uploadAsset(file){if(!user||!user.admin)throw new Error("Admin login required");const ext=(file.name.split(".").pop()||"bin").replace(/[^a-z0-9]/gi,"").toLowerCase();const path=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"."+ext;const {error}=await sb.storage.from("store-assets").upload(path,file,{upsert:false,contentType:file.type||"application/octet-stream"});if(error)throw error;const {data}=sb.storage.from("store-assets").getPublicUrl(path);return data.publicUrl}
 async function up(b){return await uploadAsset(b)}
-async function publish(){toast("Saving to the live database…");const ok=await persistNow();if(ok)toast("Saved. Visitors now see your latest changes.",6000)}
+async function publish(){if(persistTimer){clearTimeout(persistTimer);persistTimer=null}toast("Saving to the live database…",5000);const ok=await persistNow();if(!ok)toast("Changes were NOT saved. Read the SAVE FAILED message and send me its exact text.",9000)}
 
 /* manager */
 const F=(l,p,ta)=>`<label>${l}${ta?`<textarea data-k="${p}" rows="3">${esc(get(p))}</textarea>`:`<input data-k="${p}" value="${esc(get(p))}">`}</label>`;
